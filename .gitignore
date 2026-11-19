@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.angular/
+.env
+playwright-report/
+test-results/
+*.log
+# Dados e resultados da simulação ficam fora do repositório por enquanto
+simulacao/dados/
+simulacao/resultados/

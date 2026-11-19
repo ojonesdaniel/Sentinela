@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Sentinela · Monitoramento de erros</title>
+  <base href="/">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    // Aplica o tema antes do Angular carregar, para não piscar a tela clara no modo escuro.
+    (function () {
+      var choice = 'system';
+      try { choice = localStorage.getItem('sentinela-theme') || 'system'; } catch (e) {}
+      var dark = choice === 'dark' || (choice === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    })();
+  </script>
+</head>
+<body><app-root></app-root></body>
+</html>
