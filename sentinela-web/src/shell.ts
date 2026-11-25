@@ -2,16 +2,17 @@ import { Component, inject, signal } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { ROLE_LABELS } from './api';
 import { AuthService } from './auth';
+import { LogoComponent } from './logo';
 import { ThemeToggleComponent } from './theme';
 
 /** Estrutura da aplicação: topo com navegação, tema e usuário; conteúdo; rodapé. */
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, ThemeToggleComponent],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, ThemeToggleComponent, LogoComponent],
   template: `
     <header class="topbar">
-      <a routerLink="/" class="brand"><span class="brand-icon">S</span> sentinela<span class="brand-dot">.</span></a>
+      <a routerLink="/" class="brand" aria-label="Sentinela, ir para a visão geral"><app-logo [size]="32" aria-hidden="true" /> sentinela</a>
       @if (auth.user(); as user) {
         <nav class="main-nav" aria-label="Navegação principal">
           <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">Visão geral</a>

@@ -31,6 +31,12 @@ class SafeErrors implements ExceptionFilter {
     // Só mensagens marcadas com exposed() chegam ao cliente; o resto usa o texto genérico do status.
     const body=error instanceof HttpException?error.getResponse() as any:null;
     const message=body?.expose&&typeof body.message==='string'?body.message:messages[status]||'Não foi possível concluir a requisição';
+    if (status===500) {
+      // Registra a causa no terminal da API (só tipo, código e primeira linha; sem parâmetros nem stack).
+      const code=error?.driverError?.number ?? error?.driverError?.originalError?.info?.number;
+      const detail=String(error?.message ?? error ?? '').split('\n')[0].slice(0,300);
+      console.error(`Erro inesperado: ${error?.name ?? 'Error'}${code?` (SQL ${code})`:''}: ${detail}`);
+    }
     host.switchToHttp().getResponse<Response>().status(status).json({statusCode:status,message});
   }
 }

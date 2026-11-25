@@ -1,5 +1,10 @@
-import { test,expect } from '@playwright/test';
+import { test as base,expect,type APIRequestContext } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import { STORAGE_STATE } from './global-setup';
+// As rotas da API exigem sessão: as chamadas diretas dos testes usam o mesmo cookie salvo no global-setup.
+const test=base.extend<{request:APIRequestContext}>({
+  request:async({playwright},use)=>{const api=await playwright.request.newContext({storageState:STORAGE_STATE});await use(api);await api.dispose();},
+});
 test('fluxo real: cenário, agrupamento, períodos, detalhe, resolução e reabertura',async({page,request})=>{
   const generated=await request.get('http://127.0.0.1:3001/scenarios/integration');expect(generated.status()).toBe(502);
   const {correlationId}=await generated.json();
@@ -9,6 +14,9 @@ test('fluxo real: cenário, agrupamento, períodos, detalhe, resolução e reabe
   const before=Number((await page.getByTestId('occurrences').innerText()).replace(/[^0-9]/g,''));
   await request.get('http://127.0.0.1:3001/scenarios/integration');
   await expect.poll(async()=>{const r=await request.get('http://127.0.0.1:3000/dashboard/summary');return (await r.json()).occurrences;}).toBeGreaterThan(before);
+  // Com outros dados no banco (ex.: a simulação do marketplace), a issue pode sair da 1ª página por frequência;
+  // ordenando por mais recentes, a issue recém-gerada fica no topo em qualquer período.
+  await page.getByLabel('Ordenar issues').selectOption('lastOccurredAt');
   for(const period of ['7d','30d','24h']){await page.getByLabel('Período',{exact:true}).selectOption(period);await expect(page.getByRole('link',{name:'IntegrationError',exact:true})).toBeVisible();await expect(page).toHaveURL(new RegExp('period='+period));}
   await page.getByRole('link',{name:'IntegrationError',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Detalhe da issue'})).toBeVisible();
@@ -39,7 +47,9 @@ test('os quatro cenários entregam exatamente um evento com correlation ID',asyn
     const response=await request.get('http://127.0.0.1:3001/scenarios/'+scenario,{headers:{'X-Correlation-ID':correlationId}});
     expect(response.status()).toBe(status);expect(response.headers()['x-correlation-id']).toBe(correlationId);
     await expect.poll(async()=>{
-      const list=await (await request.get('http://127.0.0.1:3000/issues')).json();
+      const response=await request.get('http://127.0.0.1:3000/issues');
+      expect(response.ok(),`GET /issues respondeu HTTP ${response.status()}`).toBe(true);
+      const list=await response.json();
       const pages=await Promise.all(list.items.map(async(issue:any)=>(await request.get(`http://127.0.0.1:3000/issues/${issue.id}/events`)).json()));
       return pages.flatMap((page:any)=>page.items).filter((event:any)=>event.correlationId===correlationId && event.httpStatus===status).length;
     }).toBe(1);

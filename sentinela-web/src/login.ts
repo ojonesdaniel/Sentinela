@@ -2,16 +2,17 @@ import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { AuthService, errorMessage } from './auth';
+import { LogoComponent } from './logo';
 
 /** Login e, no primeiro acesso, criação do administrador. */
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, LogoComponent],
   template: `
     <section class="auth-card panel">
       <div class="auth-heading">
-        <span class="brand-icon" aria-hidden="true">S</span>
+        <app-logo class="auth-logo" [size]="56" aria-hidden="true" />
         @if (auth.setupRequired()) {
           <h1>Criar administrador</h1>
           <p class="muted">Primeiro acesso: cadastre a conta que vai administrar o Sentinela.</p>
