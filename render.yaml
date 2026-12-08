@@ -1,0 +1,50 @@
+# Blueprint do Render: API do Sentinela no plano gratuito (Node, sem Docker).
+# Os valores marcados com sync: false são pedidos no painel do Render na criação.
+services:
+  - type: web
+    name: sentinela-api
+    runtime: node
+    plan: free
+    buildCommand: npm ci --workspace sentinela-api --include-workspace-root && npm run build -w sentinela-api
+    startCommand: npm run start -w sentinela-api
+    healthCheckPath: /health/live
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: 22.14.0
+      - key: HOST
+        value: 0.0.0.0
+      - key: TRUST_PROXY
+        value: "true"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "1433"
+      - key: DB_NAME
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_TRUST_CERTIFICATE
+        value: "false"
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: OPENAI_MODEL
+        value: openai/gpt-oss-120b
+      - key: OPENAI_TEMPERATURE
+        value: none
+      - key: OPENAI_SEED
+        value: none
+      - key: OPENAI_MAX_RETRIES
+        value: "6"
+      - key: DIAGNOSIS_AUTO
+        value: "true"
+      - key: DIAGNOSIS_INTERVAL_MS
+        value: "60000"
+      - key: DIAGNOSIS_MAX_STEPS
+        value: "3"

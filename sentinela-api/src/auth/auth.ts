@@ -92,9 +92,12 @@ export class AuthService {
 
   async login(email: string, password: string, ip: string) {
     const key = `${normalizeEmail(email)}|${ip}`;
+    // Limite por conta, independente do IP: protege mesmo se o IP informado pelo proxy for forjado.
+    const accountKey = `${normalizeEmail(email)}|*`;
     const now = Date.now();
     const entry = this.failures.get(key);
-    if (entry && entry.blockedUntil > now) throw new TooManyAttempts();
+    const accountEntry = this.failures.get(accountKey);
+    if ((entry && entry.blockedUntil > now) || (accountEntry && accountEntry.blockedUntil > now)) throw new TooManyAttempts();
     const [row] = await this.db.query('SELECT id, passwordHash, active FROM Users WHERE email = @0', [normalizeEmail(email)]);
     const valid = await verifyPassword(password, row?.passwordHash ?? DUMMY_HASH);
     if (!row || !valid || !row.active) {
@@ -102,6 +105,10 @@ export class AuthService {
       current.count++;
       if (current.count >= 5) current.blockedUntil = now + 5 * 60_000;
       this.failures.set(key, current);
+      const account = accountEntry && now - accountEntry.first < 15 * 60_000 ? accountEntry : { count: 0, first: now, blockedUntil: 0 };
+      account.count++;
+      if (account.count >= 20) account.blockedUntil = now + 5 * 60_000;
+      this.failures.set(accountKey, account);
       throw new UnauthorizedException();
     }
     this.failures.delete(key);

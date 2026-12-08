@@ -44,6 +44,8 @@ class SafeErrors implements ExceptionFilter {
 class ApiController {
   constructor(@Inject(Store) private readonly store: Store,@Inject(DiagnosisService) private readonly diagnoses: DiagnosisService) {}
   @Public() @Get('health') async health() { await this.store.applications(); return {status:'ok'}; }
+  /** Verificação leve, sem consultar o banco: usada pelo Render para não manter o Azure SQL acordado. */
+  @Public() @Get('health/live') live() { return {status:'ok'}; }
   @Public() @Post('events') @UseGuards(ApplicationGuard)
   async ingest(@Req() req: AuthRequest,@Body() event: EventDto) {
     const { eventId, issueId, created, reopened } = await this.store.ingest(req.applicationId,event,req.get('X-Application-Key'));
@@ -62,17 +64,26 @@ class ApiController {
   providers:[Store,ApplicationGuard,DiagnosisRepository,DiagnosisService,AuthService,ApplicationsService,{provide:APP_GUARD,useClass:SessionGuard},
   {provide:LLM_CLIENT,useFactory:llmClientFromEnv},{provide:DataSource,useFactory:async()=>createSource().initialize()}]})
 class ApiModule {}
-export async function bootstrap(port=Number(process.env.SENTINELA_API_PORT||3000)) {
+/** Valor de 'trust proxy' do Express: número de saltos, true/false ou uma lista de sub-redes (padrão: loopback). */
+function trustProxy(value=process.env.TRUST_PROXY) {
+  if (!value) return 'loopback';
+  if (value==='true') return true;
+  if (value==='false') return false;
+  return /^\d+$/.test(value)?Number(value):value;
+}
+export async function bootstrap(port=Number(process.env.PORT||process.env.SENTINELA_API_PORT||3000),host=process.env.HOST||'127.0.0.1') {
   const app=await NestFactory.create(ApiModule,{bodyParser:false,logger:['error','warn'],abortOnError:false});
   app.use(json({limit:'256kb'}));
+  // Respostas da API dependem da sessão: nenhum proxy ou CDN (ex.: Vercel) deve guardá-las em cache.
+  app.use((_req:unknown,res:Response,next:()=>void)=>{res.setHeader('Cache-Control','no-store');next();});
   app.useGlobalPipes(new ValidationPipe({transform:true,whitelist:true,forbidNonWhitelisted:true,
     exceptionFactory:()=>new BadRequestException(),validationError:{target:false,value:false}}));
   app.useGlobalFilters(new SafeErrors());
-  // Necessário para req.ip refletir o cliente quando a API está atrás do proxy do Angular.
-  app.getHttpAdapter().getInstance().set('trust proxy','loopback');
+  // Necessário para req.ip refletir o cliente atrás de um proxy (Angular em desenvolvimento; Vercel/Render em produção).
+  app.getHttpAdapter().getInstance().set('trust proxy',trustProxy());
   app.enableShutdownHooks();
-  await app.listen(port,'127.0.0.1');
-  console.log(`Sentinela API em http://127.0.0.1:${port}`);
+  await app.listen(port,host);
+  console.log(`Sentinela API em http://${host}:${port}`);
   return app;
 }
 if (require.main===module) bootstrap().catch(()=>{console.error('Não foi possível iniciar a API. Verifique o banco e as migrations.');process.exitCode=1;});
