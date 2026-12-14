@@ -8,3 +8,5 @@ test-results/
 # Dados e resultados da simulação ficam fora do repositório por enquanto
 simulacao/dados/
 simulacao/resultados/
+.env.*
+!.env.example
