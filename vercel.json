@@ -5,7 +5,7 @@
   "buildCommand": "npm run build -w sentinela-web",
   "outputDirectory": "sentinela-web/dist/browser",
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://SEU-SERVICO.onrender.com/:path*" },
+    { "source": "/api/:path*", "destination": "https://sentinela-api-lqda.onrender.com/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

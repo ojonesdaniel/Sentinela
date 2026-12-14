@@ -42,7 +42,7 @@ No Supabase, o banco `postgres` já existe: não rode `npm run db:create`.
 
 ## 4. Painel na Vercel
 
-1. No `vercel.json`, troque `https://SEU-SERVICO.onrender.com` pela URL do passo 3, faça o commit e o push.
+1. Confira no `vercel.json` se o destino de `/api` é a URL do passo 3 (`https://sentinela-api-lqda.onrender.com`).
 2. Na Vercel: **Add New > Project**, escolha o repositório e mantenha a raiz do projeto como diretório. As configurações vêm do `vercel.json`.
 3. Abra a URL da Vercel e entre com o administrador criado no passo 2.
 
