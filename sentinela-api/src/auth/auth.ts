@@ -5,7 +5,8 @@ import {
 import { Reflector } from '@nestjs/core';
 import { Request } from 'express';
 import { randomUUID } from 'node:crypto';
-import { DataSource, MssqlParameter } from 'typeorm';
+import { DataSource } from 'typeorm';
+import { isUniqueViolation, rowsOf } from '../db/pg';
 import { exposed } from '../http-errors';
 import { DUMMY_HASH, hashPassword, newSessionToken, passwordProblem, sessionIdOf, verifyPassword } from './password';
 
@@ -26,7 +27,6 @@ export const Public = () => SetMetadata('public', true);
 /** Rotas restritas a um perfil. */
 export const Roles = (...roles: Role[]) => SetMetadata('roles', roles);
 
-const at = (value: Date) => new MssqlParameter(value, 'datetime2', 3);
 const normalizeEmail = (email: string) => email.trim().toLowerCase();
 const toUser = (row: Record<string, any>): SessionUser => ({ id: row.id, name: row.name, email: row.email, role: row.role });
 
@@ -67,8 +67,8 @@ export class AuthService {
     if (!token || token.length > 100) return null;
     const [row] = await this.db.query(
       `SELECT u.id, u.name, u.email, u.role
-         FROM Sessions s JOIN Users u ON u.id = s.userId
-        WHERE s.id = @0 AND s.expiresAt > SYSUTCDATETIME() AND u.active = 1`,
+         FROM Sessions s JOIN Users u ON u.id = s."userId"
+        WHERE s.id = $1 AND s."expiresAt" > now() AND u.active`,
       [sessionIdOf(token)],
     );
     return row ? toUser(row) : null;
@@ -80,12 +80,16 @@ export class AuthService {
     if (problem) throw new BadRequestException(exposed(problem));
     const id = randomUUID();
     const hash = await hashPassword(password);
-    const inserted = await this.db.query(
-      `INSERT INTO Users (id, name, email, passwordHash, role)
-       OUTPUT inserted.id
-       SELECT @0, @1, @2, @3, 'admin' WHERE NOT EXISTS (SELECT 1 FROM Users WITH (UPDLOCK, HOLDLOCK))`,
-      [id, name.trim(), normalizeEmail(email), hash],
-    );
+    // A trava consultiva serializa cadastros simultâneos: só o primeiro cria o administrador.
+    const inserted = await this.db.transaction(async manager => {
+      await manager.query("SELECT pg_advisory_xact_lock(hashtext('sentinela_setup'))");
+      return manager.query(
+        `INSERT INTO Users (id, name, email, "passwordHash", role)
+         SELECT $1::uuid, $2, $3, $4, 'admin' WHERE NOT EXISTS (SELECT 1 FROM Users)
+         RETURNING id`,
+        [id, name.trim(), normalizeEmail(email), hash],
+      );
+    });
     if (!inserted.length) throw new ConflictException();
     return this.startSession(id);
   }
@@ -98,7 +102,7 @@ export class AuthService {
     const entry = this.failures.get(key);
     const accountEntry = this.failures.get(accountKey);
     if ((entry && entry.blockedUntil > now) || (accountEntry && accountEntry.blockedUntil > now)) throw new TooManyAttempts();
-    const [row] = await this.db.query('SELECT id, passwordHash, active FROM Users WHERE email = @0', [normalizeEmail(email)]);
+    const [row] = await this.db.query('SELECT id, "passwordHash", active FROM Users WHERE email = $1', [normalizeEmail(email)]);
     const valid = await verifyPassword(password, row?.passwordHash ?? DUMMY_HASH);
     if (!row || !valid || !row.active) {
       const current = entry && now - entry.first < 15 * 60_000 ? entry : { count: 0, first: now, blockedUntil: 0 };
@@ -112,28 +116,28 @@ export class AuthService {
       throw new UnauthorizedException();
     }
     this.failures.delete(key);
-    await this.db.query('UPDATE Users SET lastLoginAt = SYSUTCDATETIME() WHERE id = @0', [row.id]);
+    await this.db.query('UPDATE Users SET "lastLoginAt" = now() WHERE id = $1', [row.id]);
     return this.startSession(row.id);
   }
 
   async logout(token: string | null) {
-    if (token) await this.db.query('DELETE FROM Sessions WHERE id = @0', [sessionIdOf(token)]);
+    if (token) await this.db.query('DELETE FROM Sessions WHERE id = $1', [sessionIdOf(token)]);
   }
 
   async changePassword(user: SessionUser, current: string, next: string, keepToken: string | null) {
-    const [row] = await this.db.query('SELECT passwordHash FROM Users WHERE id = @0', [user.id]);
+    const [row] = await this.db.query('SELECT "passwordHash" FROM Users WHERE id = $1', [user.id]);
     if (!row || !(await verifyPassword(current, row.passwordHash))) throw new BadRequestException(exposed('Senha atual incorreta'));
     const problem = passwordProblem(next);
     if (problem) throw new BadRequestException(exposed(problem));
-    await this.db.query('UPDATE Users SET passwordHash = @1 WHERE id = @0', [user.id, await hashPassword(next)]);
+    await this.db.query('UPDATE Users SET "passwordHash" = $2 WHERE id = $1', [user.id, await hashPassword(next)]);
     // Encerra as outras sessões do usuário.
-    await this.db.query('DELETE FROM Sessions WHERE userId = @0 AND id <> @1', [user.id, keepToken ? sessionIdOf(keepToken) : '']);
+    await this.db.query('DELETE FROM Sessions WHERE "userId" = $1 AND id <> $2', [user.id, keepToken ? sessionIdOf(keepToken) : '']);
   }
 
   // ------------------------------------------------------------ administração de usuários
 
   async listUsers() {
-    return this.db.query('SELECT id, name, email, role, active, createdAt, lastLoginAt FROM Users ORDER BY name, id');
+    return this.db.query('SELECT id, name, email, role, active, "createdAt", "lastLoginAt" FROM Users ORDER BY name, id');
   }
 
   async createUser(name: string, email: string, password: string, role: Role) {
@@ -142,52 +146,51 @@ export class AuthService {
     const id = randomUUID();
     try {
       const [row] = await this.db.query(
-        `INSERT INTO Users (id, name, email, passwordHash, role)
-         OUTPUT inserted.id, inserted.name, inserted.email, inserted.role, inserted.active, inserted.createdAt, inserted.lastLoginAt
-         VALUES (@0, @1, @2, @3, @4)`,
+        `INSERT INTO Users (id, name, email, "passwordHash", role)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id, name, email, role, active, "createdAt", "lastLoginAt"`,
         [id, name.trim(), normalizeEmail(email), await hashPassword(password), role],
       );
       return row;
     } catch (error: any) {
-      const number = error?.driverError?.number ?? error?.driverError?.originalError?.info?.number;
-      if (number === 2627 || number === 2601) throw new ConflictException(exposed('E-mail já cadastrado'));
+      if (isUniqueViolation(error)) throw new ConflictException(exposed('E-mail já cadastrado'));
       throw error;
     }
   }
 
   async updateUser(actor: SessionUser, id: string, changes: { name?: string; role?: Role; active?: boolean }) {
-    const [target] = await this.db.query('SELECT id, role, active FROM Users WHERE id = @0', [id]);
+    const [target] = await this.db.query('SELECT id, role, active FROM Users WHERE id = $1', [id]);
     if (!target) throw new NotFoundException();
     const losesAdmin = target.role === 'admin' && target.active && (changes.role === 'analyst' || changes.active === false);
     if (losesAdmin) {
       if (id === actor.id) throw new BadRequestException(exposed('Você não pode remover o próprio acesso de administrador'));
-      const [admins] = await this.db.query("SELECT COUNT(*) total FROM Users WHERE role = 'admin' AND active = 1");
+      const [admins] = await this.db.query("SELECT COUNT(*) total FROM Users WHERE role = 'admin' AND active");
       if (admins.total <= 1) throw new BadRequestException(exposed('É preciso manter pelo menos um administrador ativo'));
     }
-    const [row] = await this.db.query(
-      `UPDATE Users SET name = COALESCE(@1, name), role = COALESCE(@2, role), active = COALESCE(@3, active)
-       OUTPUT inserted.id, inserted.name, inserted.email, inserted.role, inserted.active, inserted.createdAt, inserted.lastLoginAt
-        WHERE id = @0`,
+    const [row] = rowsOf(await this.db.query(
+      `UPDATE Users SET name = COALESCE($2, name), role = COALESCE($3, role), active = COALESCE($4, active)
+        WHERE id = $1
+        RETURNING id, name, email, role, active, "createdAt", "lastLoginAt"`,
       [id, changes.name?.trim() || null, changes.role ?? null, changes.active === undefined ? null : changes.active],
-    );
-    if (changes.active === false) await this.db.query('DELETE FROM Sessions WHERE userId = @0', [id]);
+    ));
+    if (changes.active === false) await this.db.query('DELETE FROM Sessions WHERE "userId" = $1', [id]);
     return row;
   }
 
   async resetPassword(id: string, password: string) {
     const problem = passwordProblem(password);
     if (problem) throw new BadRequestException(exposed(problem));
-    const rows = await this.db.query('UPDATE Users SET passwordHash = @1 OUTPUT inserted.id WHERE id = @0', [id, await hashPassword(password)]);
+    const rows = rowsOf(await this.db.query('UPDATE Users SET "passwordHash" = $2 WHERE id = $1 RETURNING id', [id, await hashPassword(password)]));
     if (!rows.length) throw new NotFoundException();
-    await this.db.query('DELETE FROM Sessions WHERE userId = @0', [id]);
+    await this.db.query('DELETE FROM Sessions WHERE "userId" = $1', [id]);
   }
 
   private async startSession(userId: string) {
     const { token, id } = newSessionToken();
     const expires = new Date(Date.now() + sessionHours() * 3_600_000);
-    await this.db.query('DELETE FROM Sessions WHERE expiresAt <= SYSUTCDATETIME()');
-    await this.db.query('INSERT INTO Sessions (id, userId, expiresAt) VALUES (@0, @1, @2)', [id, userId, at(expires)]);
-    const [row] = await this.db.query('SELECT id, name, email, role FROM Users WHERE id = @0', [userId]);
+    await this.db.query('DELETE FROM Sessions WHERE "expiresAt" <= now()');
+    await this.db.query('INSERT INTO Sessions (id, "userId", "expiresAt") VALUES ($1, $2, $3)', [id, userId, expires]);
+    const [row] = await this.db.query('SELECT id, name, email, role FROM Users WHERE id = $1', [userId]);
     return { token, expires, user: toUser(row) };
   }
 }

@@ -4,7 +4,7 @@ O Sentinela foi desenvolvido como trabalho de conclusão de curso e está config
 
 ## Configuração padrão
 
-- As aplicações e a porta do SQL Server ficam vinculadas a `127.0.0.1`.
+- As aplicações e a porta do PostgreSQL ficam vinculadas a `127.0.0.1`.
 - O banco usa o login `sa` e um certificado local confiado; o cookie de sessão não usa `Secure` porque o acesso local é por HTTP.
 - Segredos (senha do banco, chave de ingestão, chave do modelo de linguagem, usuário dos testes) ficam apenas no `.env`, que não é versionado. O `.env.example` traz somente valores de exemplo.
 

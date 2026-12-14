@@ -3,6 +3,7 @@ import { IsBoolean, IsOptional, IsString, Matches, MaxLength, MinLength } from '
 import { randomBytes, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { Roles } from './auth/auth';
+import { isUniqueViolation, rowsOf } from './db/pg';
 import { hashKey } from './domain';
 import { exposed } from './http-errors';
 
@@ -15,9 +16,9 @@ class UpdateApplicationDto {
   @IsOptional() @IsBoolean() active?: boolean;
 }
 
-const COLUMNS = `a.id, a.name, a.slug, a.createdAt, a.revokedAt,
-  (SELECT COUNT(*) FROM LogEvents e WHERE e.applicationId = a.id) events,
-  (SELECT MAX(e.receivedAt) FROM LogEvents e WHERE e.applicationId = a.id) lastEventAt`;
+const COLUMNS = `a.id, a.name, a.slug, a."createdAt", a."revokedAt",
+  (SELECT COUNT(*) FROM LogEvents e WHERE e."applicationId" = a.id) events,
+  (SELECT MAX(e."receivedAt") FROM LogEvents e WHERE e."applicationId" = a.id) "lastEventAt"`;
 
 /** Cadastro de aplicações monitoradas e de suas chaves de ingestão. A chave só é exibida na criação e na troca. */
 @Injectable()
@@ -32,10 +33,9 @@ export class ApplicationsService {
     const id = randomUUID();
     const key = randomBytes(32).toString('base64url');
     try {
-      await this.db.query('INSERT INTO Applications (id, name, slug, keyHash) VALUES (@0, @1, @2, @3)', [id, name.trim(), slug, hashKey(key)]);
+      await this.db.query('INSERT INTO Applications (id, name, slug, "keyHash") VALUES ($1, $2, $3, $4)', [id, name.trim(), slug, hashKey(key)]);
     } catch (error: any) {
-      const number = error?.driverError?.number ?? error?.driverError?.originalError?.info?.number;
-      if (number === 2627 || number === 2601) throw new ConflictException(exposed('Já existe uma aplicação com esse identificador'));
+      if (isUniqueViolation(error)) throw new ConflictException(exposed('Já existe uma aplicação com esse identificador'));
       throw error;
     }
     return { application: await this.get(id), key };
@@ -43,24 +43,24 @@ export class ApplicationsService {
 
   async rotateKey(id: string) {
     const key = randomBytes(32).toString('base64url');
-    const rows = await this.db.query('UPDATE Applications SET keyHash = @1 OUTPUT inserted.id WHERE id = @0', [id, hashKey(key)]);
+    const rows = rowsOf(await this.db.query('UPDATE Applications SET "keyHash" = $2 WHERE id = $1 RETURNING id', [id, hashKey(key)]));
     if (!rows.length) throw new NotFoundException();
     return { application: await this.get(id), key };
   }
 
   async update(id: string, changes: { name?: string; active?: boolean }) {
-    const rows = await this.db.query(
-      `UPDATE Applications SET name = COALESCE(@1, name),
-              revokedAt = CASE WHEN @2 = 0 THEN COALESCE(revokedAt, SYSUTCDATETIME()) WHEN @2 = 1 THEN NULL ELSE revokedAt END
-       OUTPUT inserted.id WHERE id = @0`,
-      [id, changes.name?.trim() || null, changes.active === undefined ? null : changes.active ? 1 : 0],
-    );
+    const rows = rowsOf(await this.db.query(
+      `UPDATE Applications SET name = COALESCE($2, name),
+              "revokedAt" = CASE WHEN $3::boolean = false THEN COALESCE("revokedAt", now()) WHEN $3::boolean = true THEN NULL ELSE "revokedAt" END
+        WHERE id = $1 RETURNING id`,
+      [id, changes.name?.trim() || null, changes.active === undefined ? null : changes.active],
+    ));
     if (!rows.length) throw new NotFoundException();
     return this.get(id);
   }
 
   private async get(id: string) {
-    const [row] = await this.db.query(`SELECT ${COLUMNS} FROM Applications a WHERE a.id = @0`, [id]);
+    const [row] = await this.db.query(`SELECT ${COLUMNS} FROM Applications a WHERE a.id = $1`, [id]);
     return row;
   }
 }

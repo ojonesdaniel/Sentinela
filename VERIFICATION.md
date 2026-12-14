@@ -60,3 +60,17 @@ Os testes criaram e removeram um banco temporário isolado. Eventos gerados pelo
 Versionar os fontes das três aplicações, testes, scripts, configurações, `package-lock.json`, README e este relatório. `.env`, `node_modules`, builds, cache Angular e resultados Playwright estão no `.gitignore`.
 
 O resultado atesta o MVP **local** como estava em 27/09, com dashboard sem login e entrega de eventos por melhor esforço. Não representa validação de implantação pública, escala ou carga prolongada. As limitações estão detalhadas no README.
+
+## Migração para PostgreSQL (14/12/2026)
+
+O banco passou de SQL Server para PostgreSQL, para permitir a publicação gratuita (Supabase). Verificado com PostgreSQL 16 local:
+
+| Comando | Resultado |
+| --- | --- |
+| `npm run db:create`, `npm run migration:run`, `npm run seed` | Banco criado, uma migration aplicada (`PostgresSchema1810000000000`), aplicação de teste cadastrada |
+| `npm test` | **15/15** testes unitários passaram |
+| `npm run test:integration` | **12/12** testes de integração passaram (banco temporário, concorrência, rollback, filtros, paginação, agente com servidor falso) |
+| `npm run test:e2e` | **4/4** testes de navegador passaram |
+
+Principais adaptações: parâmetros `$1…`, `RETURNING` no lugar de `OUTPUT`, `LIMIT` no lugar de `TOP`, `LEFT JOIN LATERAL` no lugar de `OUTER APPLY`, ingestão com `SELECT … FOR UPDATE` e `INSERT … ON CONFLICT DO NOTHING` (sem duplicar issues sob concorrência), `timestamptz` e `jsonb`.
+

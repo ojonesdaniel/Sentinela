@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { DataSource, MssqlParameter } from 'typeorm';
+import { DataSource } from 'typeorm';
+import { rowsOf } from '../db/pg';
 import { DiagnosisResult } from './prompt';
 
 type Row = Record<string, any>;
@@ -7,7 +8,6 @@ type Row = Record<string, any>;
 const MESSAGE_LIMIT = 500;
 const STACK_LIMIT = 3000;
 
-const at = (value: Date) => new MssqlParameter(value, 'datetime2', 3);
 const cut = (value: unknown, max: number) => (typeof value === 'string' ? value.slice(0, max) : value ?? null);
 const json = (value: unknown) => (value === undefined || value === null ? null : JSON.stringify(value));
 const parse = (value: unknown) => (typeof value === 'string' ? JSON.parse(value) : value ?? null);
@@ -33,20 +33,21 @@ export class DiagnosisRepository {
 
   async issueContext(issueId: string) {
     const [issue] = await this.db.query(
-      `SELECT i.id, a.name applicationName, a.slug application, i.environment, i.type, i.origin, i.message, i.status,
-              i.firstOccurredAt, i.lastOccurredAt,
-              (SELECT COUNT(*) FROM LogEvents e WHERE e.issueId = i.id) totalEvents
-         FROM Issues i JOIN Applications a ON a.id = i.applicationId
-        WHERE i.id = @0`,
+      `SELECT i.id, a.name "applicationName", a.slug application, i.environment, i.type, i.origin, i.message, i.status,
+              i."firstOccurredAt", i."lastOccurredAt",
+              (SELECT COUNT(*) FROM LogEvents e WHERE e."issueId" = i.id) "totalEvents"
+         FROM Issues i JOIN Applications a ON a.id = i."applicationId"
+        WHERE i.id = $1`,
       [issueId],
     );
     if (!issue) return null;
     const events: Row[] = await this.db.query(
-      `SELECT TOP 10 e.occurredAt, e.level, e.message, e.stackTrace, e.endpoint, e.httpMethod, e.httpStatus,
-              e.correlationId, e.metadata
+      `SELECT e."occurredAt", e.level, e.message, e."stackTrace", e.endpoint, e."httpMethod", e."httpStatus",
+              e."correlationId", e.metadata
          FROM LogEvents e
-        WHERE e.issueId = @0
-        ORDER BY e.occurredAt DESC, e.id`,
+        WHERE e."issueId" = $1
+        ORDER BY e."occurredAt" DESC, e.id
+        LIMIT 10`,
       [issueId],
     );
     return {
@@ -62,13 +63,14 @@ export class DiagnosisRepository {
 
   async eventsByCorrelation(correlationId: string) {
     const rows: Row[] = await this.db.query(
-      `SELECT TOP 30 e.occurredAt, a.slug application, e.issueId, e.type, i.origin, e.message, e.endpoint,
-              e.httpMethod, e.httpStatus
+      `SELECT e."occurredAt", a.slug application, e."issueId", e.type, i.origin, e.message, e.endpoint,
+              e."httpMethod", e."httpStatus"
          FROM LogEvents e
-         JOIN Issues i ON i.id = e.issueId
-         JOIN Applications a ON a.id = e.applicationId
-        WHERE e.correlationId = @0
-        ORDER BY e.occurredAt, e.id`,
+         JOIN Issues i ON i.id = e."issueId"
+         JOIN Applications a ON a.id = e."applicationId"
+        WHERE e."correlationId" = $1
+        ORDER BY e."occurredAt", e.id
+        LIMIT 30`,
       [correlationId],
     );
     return rows.map(r => ({ ...r, message: cut(r.message, MESSAGE_LIMIT) }));
@@ -77,17 +79,18 @@ export class DiagnosisRepository {
   async issuesInWindow(environment: string, start: Date, end: Date) {
     const rows: Row[] = await this.db.query(
       `WITH w AS (
-         SELECT e.issueId, COUNT(*) occurrencesInWindow, MIN(e.occurredAt) firstInWindow, MAX(e.occurredAt) lastInWindow
+         SELECT e."issueId", COUNT(*) "occurrencesInWindow", MIN(e."occurredAt") "firstInWindow", MAX(e."occurredAt") "lastInWindow"
            FROM LogEvents e
-          WHERE e.environment = @0 AND e.occurredAt >= @1 AND e.occurredAt < @2
-          GROUP BY e.issueId)
-       SELECT TOP 25 i.id, a.slug application, i.type, i.origin, LEFT(i.message, ${MESSAGE_LIMIT}) message, i.status,
-              w.occurrencesInWindow, w.firstInWindow, w.lastInWindow
+          WHERE e.environment = $1 AND e."occurredAt" >= $2 AND e."occurredAt" < $3
+          GROUP BY e."issueId")
+       SELECT i.id, a.slug application, i.type, i.origin, LEFT(i.message, ${MESSAGE_LIMIT}) message, i.status,
+              w."occurrencesInWindow", w."firstInWindow", w."lastInWindow"
          FROM w
-         JOIN Issues i ON i.id = w.issueId
-         JOIN Applications a ON a.id = i.applicationId
-        ORDER BY w.firstInWindow, i.id`,
-      [environment, at(start), at(end)],
+         JOIN Issues i ON i.id = w."issueId"
+         JOIN Applications a ON a.id = i."applicationId"
+        ORDER BY w."firstInWindow", i.id
+        LIMIT 25`,
+      [environment, start, end],
     );
     return rows;
   }
@@ -95,15 +98,15 @@ export class DiagnosisRepository {
   async issueDetail(issueId: string) {
     const [issue] = await this.db.query(
       `SELECT i.id, a.slug application, i.environment, i.type, i.origin, LEFT(i.message, ${MESSAGE_LIMIT}) message,
-              i.status, i.firstOccurredAt, i.lastOccurredAt
-         FROM Issues i JOIN Applications a ON a.id = i.applicationId
-        WHERE i.id = @0`,
+              i.status, i."firstOccurredAt", i."lastOccurredAt"
+         FROM Issues i JOIN Applications a ON a.id = i."applicationId"
+        WHERE i.id = $1`,
       [issueId],
     );
     if (!issue) return null;
     const [latest] = await this.db.query(
-      `SELECT TOP 1 e.occurredAt, e.message, e.stackTrace, e.endpoint, e.httpMethod, e.httpStatus, e.correlationId
-         FROM LogEvents e WHERE e.issueId = @0 ORDER BY e.occurredAt DESC, e.id`,
+      `SELECT e."occurredAt", e.message, e."stackTrace", e.endpoint, e."httpMethod", e."httpStatus", e."correlationId"
+         FROM LogEvents e WHERE e."issueId" = $1 ORDER BY e."occurredAt" DESC, e.id LIMIT 1`,
       [issueId],
     );
     return {
@@ -120,11 +123,12 @@ export class DiagnosisRepository {
     const sampleEvents: Row[] = [];
     for (const issue of issues) {
       const rows: Row[] = await this.db.query(
-        `SELECT TOP 2 e.issueId, e.occurredAt, e.message, e.stackTrace, e.endpoint, e.httpMethod, e.httpStatus, e.correlationId, e.metadata
+        `SELECT e."issueId", e."occurredAt", e.message, e."stackTrace", e.endpoint, e."httpMethod", e."httpStatus", e."correlationId", e.metadata
            FROM LogEvents e
-          WHERE e.issueId = @0 AND e.environment = @1 AND e.occurredAt >= @2 AND e.occurredAt < @3
-          ORDER BY e.occurredAt, e.id`,
-        [issue.id, environment, at(start), at(end)],
+          WHERE e."issueId" = $1 AND e.environment = $2 AND e."occurredAt" >= $3 AND e."occurredAt" < $4
+          ORDER BY e."occurredAt", e.id
+          LIMIT 2`,
+        [issue.id, environment, start, end],
       );
       rows.forEach((e, index) =>
         sampleEvents.push({
@@ -141,12 +145,12 @@ export class DiagnosisRepository {
   // ---------------------------------------------------------------- ciclo de vida
 
   async issueExists(issueId: string): Promise<boolean> {
-    return (await this.db.query('SELECT 1 found FROM Issues WHERE id = @0', [issueId])).length > 0;
+    return (await this.db.query('SELECT 1 found FROM Issues WHERE id = $1', [issueId])).length > 0;
   }
 
   async findActive(issueId: string) {
     const [row] = await this.db.query(
-      `SELECT TOP 1 * FROM Diagnoses WHERE issueId = @0 AND status IN ('pending','running') ORDER BY requestedAt DESC, id`,
+      `SELECT * FROM Diagnoses WHERE "issueId" = $1 AND status IN ('pending','running') ORDER BY "requestedAt" DESC, id LIMIT 1`,
       [issueId],
     );
     return row ? this.map(row) : null;
@@ -154,9 +158,9 @@ export class DiagnosisRepository {
 
   async insertPending(id: string, issueId: string, trigger: Trigger, promptVersion: string, promptHash: string) {
     const [row] = await this.db.query(
-      `INSERT INTO Diagnoses (id, issueId, triggerType, status, promptVersion, promptHash)
-       OUTPUT inserted.*
-       VALUES (@0, @1, @2, 'pending', @3, @4)`,
+      `INSERT INTO Diagnoses (id, "issueId", "triggerType", status, "promptVersion", "promptHash")
+       VALUES ($1, $2, $3, 'pending', $4, $5)
+       RETURNING *`,
       [id, issueId, trigger, promptVersion, promptHash],
     );
     return this.map(row);
@@ -164,36 +168,36 @@ export class DiagnosisRepository {
 
   /** Marca como em execução apenas se ainda estiver pendente; devolve false se outro processo já assumiu. */
   async markRunning(id: string, model: string, parameters: unknown): Promise<boolean> {
-    const rows = await this.db.query(
-      `UPDATE Diagnoses SET status = 'running', model = @1, modelParameters = @2, startedAt = SYSUTCDATETIME()
-       OUTPUT inserted.id
-        WHERE id = @0 AND status = 'pending'`,
+    const rows = rowsOf(await this.db.query(
+      `UPDATE Diagnoses SET status = 'running', model = $2, "modelParameters" = $3, "startedAt" = now()
+        WHERE id = $1 AND status = 'pending'
+        RETURNING id`,
       [id, model, json(parameters)],
-    );
+    ));
     return rows.length > 0;
   }
 
   async complete(id: string, result: DiagnosisResult, metrics: RunMetrics) {
     await this.db.query(
-      `UPDATE Diagnoses SET status = 'completed', completedAt = SYSUTCDATETIME(),
-              model = COALESCE(@1, model), category = @2, rootCauseService = @3, rootCauseComponent = @4,
-              hypothesis = @5, evidence = @6, recommendations = @7, relatedIssueIds = @8, confidence = @9,
-              steps = @10, inputTokens = @11, outputTokens = @12, latencyMs = @13, isIncident = @14, error = NULL
-        WHERE id = @0`,
+      `UPDATE Diagnoses SET status = 'completed', "completedAt" = now(),
+              model = COALESCE($2, model), category = $3, "rootCauseService" = $4, "rootCauseComponent" = $5,
+              hypothesis = $6, evidence = $7, recommendations = $8, "relatedIssueIds" = $9, confidence = $10,
+              steps = $11, "inputTokens" = $12, "outputTokens" = $13, "latencyMs" = $14, "isIncident" = $15, error = NULL
+        WHERE id = $1`,
       [
         id, metrics.model, result.category, result.rootCauseService, result.rootCauseComponent, result.hypothesis,
         json(result.evidence), json(result.recommendations), json(result.relatedIssueIds), result.confidence,
         json(metrics.steps), metrics.inputTokens, metrics.outputTokens, Math.round(metrics.latencyMs),
-        result.isIncident === null ? null : result.isIncident ? 1 : 0,
+        result.isIncident ?? null,
       ],
     );
   }
 
   async fail(id: string, error: string, metrics?: Partial<RunMetrics>) {
     await this.db.query(
-      `UPDATE Diagnoses SET status = 'failed', completedAt = SYSUTCDATETIME(), error = @1,
-              model = COALESCE(@2, model), steps = @3, inputTokens = @4, outputTokens = @5, latencyMs = @6
-        WHERE id = @0`,
+      `UPDATE Diagnoses SET status = 'failed', "completedAt" = now(), error = $2,
+              model = COALESCE($3, model), steps = $4, "inputTokens" = $5, "outputTokens" = $6, "latencyMs" = $7
+        WHERE id = $1`,
       [
         id, error.slice(0, 500), metrics?.model ?? null, json(metrics?.steps), metrics?.inputTokens ?? null,
         metrics?.outputTokens ?? null, metrics?.latencyMs === undefined ? null : Math.round(metrics.latencyMs),
@@ -203,24 +207,24 @@ export class DiagnosisRepository {
 
   async list(issueId: string) {
     const rows: Row[] = await this.db.query(
-      `SELECT TOP 20 d.*, u.name evaluatorName
-         FROM Diagnoses d LEFT JOIN Users u ON u.id = d.evaluatedBy
-        WHERE d.issueId = @0 ORDER BY d.requestedAt DESC, d.id`,
+      `SELECT d.*, u.name "evaluatorName"
+         FROM Diagnoses d LEFT JOIN Users u ON u.id = d."evaluatedBy"
+        WHERE d."issueId" = $1 ORDER BY d."requestedAt" DESC, d.id LIMIT 20`,
       [issueId],
     );
     return rows.map(row => this.map(row));
   }
 
   async evaluate(id: string, evaluation: Evaluation, note: string | undefined, userId: string | null) {
-    const updated = await this.db.query(
-      `UPDATE Diagnoses SET evaluation = @1, evaluationNote = @2, evaluatedAt = SYSUTCDATETIME(), evaluatedBy = @3
-       OUTPUT inserted.id
-        WHERE id = @0 AND status = 'completed'`,
+    const updated = rowsOf(await this.db.query(
+      `UPDATE Diagnoses SET evaluation = $2, "evaluationNote" = $3, "evaluatedAt" = now(), "evaluatedBy" = $4
+        WHERE id = $1 AND status = 'completed'
+        RETURNING id`,
       [id, evaluation, note?.trim() ? note.trim().slice(0, 1000) : null, userId],
-    );
+    ));
     if (!updated.length) return null;
     const [row] = await this.db.query(
-      'SELECT d.*, u.name evaluatorName FROM Diagnoses d LEFT JOIN Users u ON u.id = d.evaluatedBy WHERE d.id = @0',
+      'SELECT d.*, u.name "evaluatorName" FROM Diagnoses d LEFT JOIN Users u ON u.id = d."evaluatedBy" WHERE d.id = $1',
       [id],
     );
     return this.map(row);
@@ -228,51 +232,51 @@ export class DiagnosisRepository {
 
   /** Indicadores do agente nos últimos `days` dias (pela data de solicitação). */
   async metrics(days: number) {
-    const since = at(new Date(Date.now() - days * 86_400_000));
+    const since = new Date(Date.now() - days * 86_400_000);
     const [totals] = await this.db.query(
       `SELECT COUNT(*) total,
               SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) completed,
               SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) failed,
-              SUM(CASE WHEN status IN ('pending','running') THEN 1 ELSE 0 END) inProgress,
-              SUM(CASE WHEN triggerType = 'automatic' THEN 1 ELSE 0 END) automatic,
-              SUM(CASE WHEN triggerType = 'manual' THEN 1 ELSE 0 END) manual,
-              AVG(CASE WHEN status = 'completed' THEN CAST(latencyMs AS float) END) avgLatencyMs,
-              SUM(CAST(ISNULL(inputTokens, 0) AS bigint)) inputTokens,
-              SUM(CAST(ISNULL(outputTokens, 0) AS bigint)) outputTokens,
-              AVG(CASE WHEN status = 'completed' THEN CAST(confidence AS float) END) avgConfidence,
-              SUM(CASE WHEN isIncident = 1 THEN 1 ELSE 0 END) incidents,
-              SUM(CASE WHEN isIncident = 0 THEN 1 ELSE 0 END) expectedErrors
-         FROM Diagnoses WHERE requestedAt >= @0`,
+              SUM(CASE WHEN status IN ('pending','running') THEN 1 ELSE 0 END) "inProgress",
+              SUM(CASE WHEN "triggerType" = 'automatic' THEN 1 ELSE 0 END) automatic,
+              SUM(CASE WHEN "triggerType" = 'manual' THEN 1 ELSE 0 END) manual,
+              AVG(CASE WHEN status = 'completed' THEN CAST("latencyMs" AS float) END) "avgLatencyMs",
+              SUM(COALESCE("inputTokens", 0)::bigint) "inputTokens",
+              SUM(COALESCE("outputTokens", 0)::bigint) "outputTokens",
+              AVG(CASE WHEN status = 'completed' THEN CAST(confidence AS float) END) "avgConfidence",
+              SUM(CASE WHEN "isIncident" THEN 1 ELSE 0 END) incidents,
+              SUM(CASE WHEN NOT "isIncident" THEN 1 ELSE 0 END) "expectedErrors"
+         FROM Diagnoses WHERE "requestedAt" >= $1`,
       [since],
     );
     const [percentiles] = await this.db.query(
-      `SELECT TOP 1 PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY latencyMs) OVER () p50,
-                    PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY latencyMs) OVER () p95
-         FROM Diagnoses WHERE status = 'completed' AND latencyMs IS NOT NULL AND requestedAt >= @0`,
+      `SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY "latencyMs") p50,
+              PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY "latencyMs") p95
+         FROM Diagnoses WHERE status = 'completed' AND "latencyMs" IS NOT NULL AND "requestedAt" >= $1`,
       [since],
     );
     const categories = await this.db.query(
       `SELECT category, COUNT(*) total FROM Diagnoses
-        WHERE status = 'completed' AND requestedAt >= @0 GROUP BY category ORDER BY COUNT(*) DESC, category`,
+        WHERE status = 'completed' AND "requestedAt" >= $1 GROUP BY category ORDER BY COUNT(*) DESC, category`,
       [since],
     );
     const evaluations = await this.db.query(
       `SELECT evaluation, COUNT(*) total FROM Diagnoses
-        WHERE status = 'completed' AND requestedAt >= @0 GROUP BY evaluation`,
+        WHERE status = 'completed' AND "requestedAt" >= $1 GROUP BY evaluation`,
       [since],
     );
     const daily = await this.db.query(
-      `SELECT CAST(requestedAt AS date) day, COUNT(*) total,
+      `SELECT ("requestedAt" AT TIME ZONE 'UTC')::date AS day, COUNT(*) total,
               SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) completed,
               SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) failed
-         FROM Diagnoses WHERE requestedAt >= @0 GROUP BY CAST(requestedAt AS date) ORDER BY day`,
+         FROM Diagnoses WHERE "requestedAt" >= $1 GROUP BY 1 ORDER BY 1`,
       [since],
     );
     const recent = await this.db.query(
-      `SELECT TOP 10 d.id, d.issueId, i.type issueType, a.name applicationName, d.status, d.triggerType, d.category,
-              d.rootCauseService, d.confidence, d.latencyMs, d.requestedAt, d.evaluation, d.error
-         FROM Diagnoses d JOIN Issues i ON i.id = d.issueId JOIN Applications a ON a.id = i.applicationId
-        WHERE d.requestedAt >= @0 ORDER BY d.requestedAt DESC, d.id`,
+      `SELECT d.id, d."issueId", i.type "issueType", a.name "applicationName", d.status, d."triggerType", d.category,
+              d."rootCauseService", d.confidence, d."latencyMs", d."requestedAt", d.evaluation, d.error
+         FROM Diagnoses d JOIN Issues i ON i.id = d."issueId" JOIN Applications a ON a.id = i."applicationId"
+        WHERE d."requestedAt" >= $1 ORDER BY d."requestedAt" DESC, d.id LIMIT 10`,
       [since],
     );
     return {
@@ -290,15 +294,15 @@ export class DiagnosisRepository {
   /** Após reinício: execuções interrompidas falham e as pendentes voltam para a fila. */
   async recover(): Promise<string[]> {
     await this.db.query(
-      `UPDATE Diagnoses SET status = 'failed', completedAt = SYSUTCDATETIME(), error = 'Execução interrompida pelo reinício da API'
+      `UPDATE Diagnoses SET status = 'failed', "completedAt" = now(), error = 'Execução interrompida pelo reinício da API'
         WHERE status = 'running'`,
     );
-    const rows: Row[] = await this.db.query(`SELECT id FROM Diagnoses WHERE status = 'pending' ORDER BY requestedAt, id`);
+    const rows: Row[] = await this.db.query(`SELECT id FROM Diagnoses WHERE status = 'pending' ORDER BY "requestedAt", id`);
     return rows.map(r => r.id);
   }
 
   async issueIdOf(id: string): Promise<string | null> {
-    const [row] = await this.db.query('SELECT issueId FROM Diagnoses WHERE id = @0', [id]);
+    const [row] = await this.db.query('SELECT "issueId" FROM Diagnoses WHERE id = $1', [id]);
     return row?.issueId ?? null;
   }
 

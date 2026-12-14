@@ -1,10 +1,10 @@
 # Sentinela
 
-Monorepo de monitoramento de erros: uma API NestJS recebe eventos e os agrupa no SQL Server; um dashboard Angular apresenta frequência, recência e variação de volume; um agente baseado em LLM diagnostica a causa provável de cada issue; outra API NestJS produz erros controlados.
+Monorepo de monitoramento de erros: uma API NestJS recebe eventos e os agrupa no PostgreSQL; um dashboard Angular apresenta frequência, recência e variação de volume; um agente baseado em LLM diagnostica a causa provável de cada issue; outra API NestJS produz erros controlados.
 
 ## Início rápido
 
-Pré-requisitos: Node.js **22.12+ da linha 22** (validado com 22.14.0), npm 10+, Docker Desktop iniciado com containers Linux e recursos para SQL Server (mínimo de 2 GB de RAM disponíveis para o banco; recomenda-se reservar 4 GB). Portas locais: 1433, 3000, 3001 e 4200.
+Pré-requisitos: Node.js **22.12+ da linha 22** (validado com 22.14.0), npm 10+, Docker Desktop iniciado com containers Linux (o PostgreSQL usa poucos recursos). Portas locais: 5432, 3000, 3001 e 4200.
 
 Execute na raiz:
 
@@ -34,7 +34,7 @@ O HTTP 502 é intencional. Atualize o dashboard ou aguarde até 15 segundos. `In
 requisição → sentinela-test-api :3001
                  │ fila limitada + POST /events autenticado
                  ▼
-           sentinela-api :3000 ── transação ── SQL Server :1433
+           sentinela-api :3000 ── transação ── PostgreSQL :5432
                  ▲
                  │ /api (proxy de desenvolvimento)
            sentinela-web :4200
@@ -47,8 +47,8 @@ requisição → sentinela-test-api :3001
 | Frontend | Angular/CLI/build 21.2.24, standalone e zoneless |
 | Linguagem | TypeScript 5.9.3 |
 | Reatividade | RxJS 7.8.2 |
-| Banco | SQL Server 2022 Developer, imagem `mcr.microsoft.com/mssql/server:2022-CU17-ubuntu-22.04` |
-| Persistência | TypeORM 0.3.31, mssql 11.0.1; SQL parametrizado para consultas agregadas |
+| Banco | PostgreSQL 17, imagem `postgres:17-alpine` (produção: Supabase) |
+| Persistência | TypeORM 0.3.31, pg 8.16.3; SQL parametrizado para consultas agregadas |
 | Validação | class-validator 0.14.2 + class-transformer 0.5.1 |
 | Testes | node:test via tsx 4.20.6 e Playwright 1.56.1 |
 | Gráfico | SVG nativo, sem biblioteca de gráficos |
@@ -58,16 +58,20 @@ Versões diretas são exatas; `package-lock.json` fixa dependências transitivas
 
 As versões foram atualizadas dentro dessas linhas durante a validação para incorporar correções de segurança. O launcher Angular limita o build a dois workers por padrão; `NG_BUILD_MAX_WORKERS` permite ajustar esse limite em máquinas com mais memória.
 
-`sentinela-api/src/db` contém a configuração, a migration inicial e o CLI. Não há sincronização automática nem migrations implícitas no startup. Consulte [migrations TypeORM](https://typeorm.io/docs/migrations/setup/) e [SQL Server em Docker](https://learn.microsoft.com/en-us/sql/linux/quickstart-install-connect-docker).
+`sentinela-api/src/db` contém a configuração, a migration inicial e o CLI. Não há sincronização automática nem migrations implícitas no startup. Tabelas sem aspas (minúsculas) e colunas em camelCase entre aspas (`"occurredAt"`); datas em `timestamptz` e JSON em `jsonb`. Consulte [migrations TypeORM](https://typeorm.io/docs/migrations/setup/) e a [imagem oficial do PostgreSQL](https://hub.docker.com/_/postgres).
+
+Publicação gratuita (Vercel + Render + Supabase): ver `DEPLOY.md`.
 
 ## Configuração e operação
 
 | Variável | Uso |
 | --- | --- |
-| `MSSQL_SA_PASSWORD` | Senha inicial do SQL Server no container |
-| `DB_HOST`, `DB_PORT`, `DB_NAME` | Endereço e banco; padrões 127.0.0.1, 1433 e Sentinela |
-| `DB_USER`, `DB_PASSWORD` | Login de desenvolvimento; senha deve corresponder à configurada no SQL Server |
-| `DB_TRUST_CERTIFICATE` | `true` para o certificado local; conexão usa criptografia |
+| `POSTGRES_PASSWORD` | Senha inicial do PostgreSQL no container |
+| `DB_HOST`, `DB_PORT`, `DB_NAME` | Endereço e banco; padrões 127.0.0.1, 5432 e sentinela |
+| `DB_USER`, `DB_PASSWORD` | Login de desenvolvimento; senha deve corresponder à configurada no container |
+| `DATABASE_URL` | Alternativa às variáveis `DB_*` (ex.: string de conexão do Supabase) |
+| `DB_SSL` | Vazio = sem SSL (local); `true` = SSL verificando o certificado; `no-verify` = SSL sem verificar (pooler do Supabase) |
+| `DB_POOL_MAX` | Máximo de conexões da API; padrão 10 |
 | `SENTINELA_API_PORT`, `TEST_API_PORT` | Portas das APIs; padrões 3000 e 3001 |
 | `SENTINELA_URL` | Destino dos eventos enviados pela API de teste |
 | `SENTINELA_INGESTION_KEY` | Credencial backend da aplicação de teste |
@@ -275,14 +279,14 @@ npm run test:e2e
 
 - Unitários: DTOs, níveis, campos desconhecidos, sanitização, assinatura, períodos, crescimento e descarte seguro de envios.
 - Agente (sem rede): execução das ferramentas, limite de passos, nova tentativa de JSON, falhas da API e validação da resposta.
-- Integração: requer SQL Server disponível; cria banco temporário `Sentinela_test_<aleatório>`, aplica migrations duas vezes, testa HTTP, diagnóstico automático e sob demanda com um servidor falso no formato da OpenAI, concorrência, rollback, filtros, limites temporais, paginação, sanitização, reabertura e API monitorada com Sentinela indisponível. Remove exclusivamente esse banco temporário ao terminar. Não limpa o banco de desenvolvimento.
+- Integração: requer PostgreSQL disponível; cria banco temporário `Sentinela_test_<aleatório>`, aplica migrations duas vezes, testa HTTP, diagnóstico automático e sob demanda com um servidor falso no formato da OpenAI, concorrência, rollback, filtros, limites temporais, paginação, sanitização, reabertura e API monitorada com Sentinela indisponível. Remove exclusivamente esse banco temporário ao terminar. Não limpa o banco de desenvolvimento.
 - Browser: requer banco de desenvolvimento migrado e seed; inicia/reutiliza as três aplicações nas portas padrão. Gera eventos reais na aplicação de teste (que permanecem no banco), valida agrupamento, períodos, resolução/reabertura, e testa carregamento/vazio/erro/layout móvel com respostas controladas.
 
 Relatório de execução desta entrega: ver `VERIFICATION.md`. Artefatos de falhas Playwright ficam em `test-results/` (ignorados pelo Git).
 
 ## Limitações do MVP
 
-Uso local, sem rate limiting na ingestão, retenção automática, alertas externos ou SDK distribuído. O limite de tentativas de login fica em memória e é zerado ao reiniciar a API. SQL Server Developer destina-se a desenvolvimento/testes. O login `sa`, o certificado local confiado e o cookie sem `Secure` (HTTP local) são escolhas locais; uma implantação pública exige gestão de acesso e credenciais próprias. O agente de diagnóstico não altera o agrupamento nem o estado das issues; a fila de diagnósticos fica em memória e pendências são retomadas no reinício. As regras de sanitização, normalização e entrega por melhor esforço estão descritas acima.
+Uso local, sem rate limiting na ingestão, retenção automática, alertas externos ou SDK distribuído. O limite de tentativas de login fica em memória e é zerado ao reiniciar a API. O usuário `postgres` e o cookie sem `Secure` (HTTP local) são escolhas locais; uma implantação pública exige gestão de acesso e credenciais próprias. O agente de diagnóstico não altera o agrupamento nem o estado das issues; a fila de diagnósticos fica em memória e pendências são retomadas no reinício. As regras de sanitização, normalização e entrega por melhor esforço estão descritas acima.
 
 ## Autores
 

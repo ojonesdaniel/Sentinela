@@ -5,6 +5,7 @@ import { APP_GUARD, NestFactory } from '@nestjs/core';
 import { json, Request, Response } from 'express';
 import { DataSource } from 'typeorm';
 import { createSource } from './db/source';
+import { pgCode } from './db/pg';
 import { EventDto, FilterDto, PageDto, StatusDto } from './contracts';
 import { Store } from './store';
 import { DiagnosisController } from './diagnosis/controller';
@@ -33,7 +34,7 @@ class SafeErrors implements ExceptionFilter {
     const message=body?.expose&&typeof body.message==='string'?body.message:messages[status]||'Não foi possível concluir a requisição';
     if (status===500) {
       // Registra a causa no terminal da API (só tipo, código e primeira linha; sem parâmetros nem stack).
-      const code=error?.driverError?.number ?? error?.driverError?.originalError?.info?.number;
+      const code=pgCode(error);
       const detail=String(error?.message ?? error ?? '').split('\n')[0].slice(0,300);
       console.error(`Erro inesperado: ${error?.name ?? 'Error'}${code?` (SQL ${code})`:''}: ${detail}`);
     }

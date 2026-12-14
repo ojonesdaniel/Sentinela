@@ -39,9 +39,8 @@ async function cadastrarAplicacoes(nomes: string[]): Promise<Map<string, string>
     for (const nome of nomes) {
       const chave = randomBytes(32).toString('base64url');
       const hash = createHash('sha256').update(chave).digest('hex');
-      await db.query(`IF EXISTS (SELECT 1 FROM Applications WHERE slug=@0)
-        UPDATE Applications SET keyHash=@1 WHERE slug=@0
-        ELSE INSERT INTO Applications(id,name,slug,keyHash) VALUES(@2,@3,@0,@1)`,
+      await db.query(`INSERT INTO Applications(id,name,slug,"keyHash") VALUES($3,$4,$1,$2)
+        ON CONFLICT (slug) DO UPDATE SET "keyHash"=EXCLUDED."keyHash"`,
         [nome, hash, randomUUID(), `Marketplace simulado - ${nome}`]);
       chaves.set(nome, chave);
     }

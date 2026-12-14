@@ -38,12 +38,12 @@ async function request(path:string,method='GET',body?:unknown,auth:string|null=k
 before(async()=>{
   const {createSource}=require('../sentinela-api/dist/db/source.js');
   const {hashKey}=require('../sentinela-api/dist/domain.js');
-  master=await createSource('master').initialize();
-  await master.query(`CREATE DATABASE [${database}]`);
+  master=await createSource('postgres').initialize();
+  await master.query(`CREATE DATABASE "${database}"`);
   db=await createSource(database).initialize();
-  assert.equal((await db.runMigrations()).length,3);assert.equal((await db.runMigrations()).length,0);
+  assert.equal((await db.runMigrations()).length,1);assert.equal((await db.runMigrations()).length,0);
   for(const [id,slug,hash] of [[applicationId,'integration',hashKey(key)],[otherId,'other',hashKey('other'.repeat(16))]])
-    await db.query('INSERT INTO Applications(id,name,slug,keyHash) VALUES(@0,@1,@1,@2)',[id,slug,hash]);
+    await db.query('INSERT INTO Applications(id,name,slug,"keyHash") VALUES($1,$2,$2,$3)',[id,slug,hash]);
   // Valores fixos para o teste não depender do .env de quem roda (ex.: Groq com temperatura desligada e pausa de 60 s).
   Object.assign(process.env,{OPENAI_API_KEY:'test-key',OPENAI_MODEL:'mock-model',OPENAI_BASE_URL:await startFakeLlm(),DIAGNOSIS_AUTO:'true',DIAGNOSIS_DELAY_MS:'50',
     OPENAI_TEMPERATURE:'0',OPENAI_SEED:'42',OPENAI_MAX_RETRIES:'2',DIAGNOSIS_INTERVAL_MS:'0',DIAGNOSIS_MAX_STEPS:'6',DIAGNOSIS_TIMEOUT_MS:'60000'});
@@ -59,7 +59,7 @@ after(async()=>{
   if(db?.isInitialized)await db.destroy();
   if(master?.isInitialized){
     // Only the disposable database generated in this process can be removed.
-    if(/^Sentinela_test_[0-9a-f]{12}$/.test(database))await master.query(`ALTER DATABASE [${database}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [${database}]`);
+    if(/^Sentinela_test_[0-9a-f]{12}$/.test(database))await master.query(`DROP DATABASE "${database}" WITH (FORCE)`);
     await master.destroy();
   }
 });
@@ -94,8 +94,8 @@ test('ingestão concorrente cria uma issue, sanitiza e reabre sem perder ocorrê
   await request('/events','POST',concurrent);
   const detail=await(await request(`/issues/${id}?asOf=${anchor}`)).json();assert.equal(detail.status,'open');assert.equal(detail.periodCount,9);
   const events=await(await request(`/issues/${id}/events?asOf=${anchor}&pageSize=3`)).json();assert.equal(events.items.length,3);assert.equal(events.total,9);
-  const persisted=await db.query('SELECT message,metadata FROM LogEvents WHERE issueId=@0',[id]);
-  assert.ok(persisted.every((e:any)=>!e.message.includes('secret') && !e.metadata?.includes('unsafe')));
+  const persisted=await db.query('SELECT message,metadata FROM LogEvents WHERE "issueId"=$1',[id]);
+  assert.ok(persisted.every((e:any)=>!e.message.includes('secret') && !JSON.stringify(e.metadata??null).includes('unsafe')));
 });
 test('transação reverte criação da issue quando gravação do evento falha',async()=>{
   await assert.rejects(store.ingest(applicationId,{...base,origin:'Rollback.only',httpStatus:900}));
@@ -216,7 +216,7 @@ test('login, sessão, perfis e limite de tentativas',async()=>{
   for(let i=0;i<4;i++)assert.equal((await request('/auth/login','POST',{email:'ninguem@teste.local',password:'errada12345'},null,null)).status,401);
   assert.equal((await request('/auth/login','POST',{email:'ninguem@teste.local',password:'errada12345'},null,null)).status,401);
   assert.equal((await request('/auth/login','POST',{email:'ninguem@teste.local',password:'errada12345'},null,null)).status,429);
-  const persisted=await db.query('SELECT passwordHash FROM Users');assert.ok(persisted.every((u:any)=>u.passwordHash.startsWith('scrypt$')));
+  const persisted=await db.query('SELECT "passwordHash" FROM Users');assert.ok(persisted.every((u:any)=>u.passwordHash.startsWith('scrypt$')));
   const second=await request('/auth/login','POST',{email:'admin@teste.local',password:'integracao2026'},null,null);
   const secondCookie=second.headers.get('set-cookie')!.split(';')[0];
   assert.equal((await request('/auth/logout','POST',undefined,null,secondCookie)).status,204);
@@ -247,6 +247,6 @@ test('métricas do agente e autor da avaliação',async()=>{
   assert.ok(metrics.categories.some((c:any)=>c.category==='integracao_externa'));
   assert.ok(Array.isArray(metrics.daily)&&metrics.daily.length>=1&&Array.isArray(metrics.recent));
   assert.equal((await request('/diagnosis/metrics?days=0')).status,400);
-  const [evaluated]=await db.query("SELECT d.evaluatedBy,u.name FROM Diagnoses d JOIN Users u ON u.id=d.evaluatedBy WHERE d.evaluation='useful'");
+  const [evaluated]=await db.query("SELECT d.\"evaluatedBy\",u.name FROM Diagnoses d JOIN Users u ON u.id=d.\"evaluatedBy\" WHERE d.evaluation='useful'");
   assert.equal(evaluated.name,'Admin Teste');
 });

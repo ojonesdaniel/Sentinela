@@ -18,18 +18,13 @@ services:
         value: "true"
       - key: COOKIE_SECURE
         value: "true"
-      - key: DB_HOST
+      # String de conexão do Supabase (pooler em modo sessão, porta 5432), sem ?sslmode na URL.
+      - key: DATABASE_URL
         sync: false
-      - key: DB_PORT
-        value: "1433"
-      - key: DB_NAME
-        sync: false
-      - key: DB_USER
-        sync: false
-      - key: DB_PASSWORD
-        sync: false
-      - key: DB_TRUST_CERTIFICATE
-        value: "false"
+      - key: DB_SSL
+        value: no-verify
+      - key: DB_POOL_MAX
+        value: "5"
       - key: OPENAI_API_KEY
         sync: false
       - key: OPENAI_BASE_URL

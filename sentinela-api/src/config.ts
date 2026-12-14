@@ -9,6 +9,6 @@ export function required(name: string): string {
   return value;
 }
 export const settings = {
-  host: process.env.DB_HOST || '127.0.0.1', port: Number(process.env.DB_PORT || 1433),
-  database: process.env.DB_NAME || 'Sentinela', user: process.env.DB_USER || 'sa',
+  host: process.env.DB_HOST || '127.0.0.1', port: Number(process.env.DB_PORT || 5432),
+  database: process.env.DB_NAME || 'sentinela', user: process.env.DB_USER || 'postgres',
 };

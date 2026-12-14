@@ -1,4 +1,4 @@
-// Keep Angular's worker pool small on machines also running SQL Server/Docker.
+// Keep Angular's worker pool small on machines also running PostgreSQL/Docker.
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const cli = path.join(path.dirname(require.resolve('@angular/cli/package.json')), 'bin/ng.js');
